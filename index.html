@@ -16,7 +16,7 @@
     body {
       margin: 0;
       overflow: hidden;
-      background: #121610;
+      background: #000;
       color: var(--text);
       font-family: "Iowan Old Style", "Palatino Linotype", "Songti TC", "Noto Serif TC", serif;
     }
@@ -87,6 +87,7 @@
     const HDR_URL = 'assets/courtyard_1k.hdr';
 
     const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
     const lookAt = new THREE.Vector3(0, 0.42, 0);
     let initialCamZ = 2.35;
     let rangeX = 1.35;
@@ -190,8 +191,7 @@
             pmrem.compileEquirectangularShader();
             const envMap = pmrem.fromEquirectangular(texture).texture;
             scene.environment = envMap;
-            scene.background = envMap;
-            scene.backgroundBlurriness = 0.08;
+            scene.background = new THREE.Color(0x000000);
             texture.dispose();
             pmrem.dispose();
             resolve();
