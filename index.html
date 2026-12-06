@@ -223,10 +223,10 @@
       object3d.updateWorldMatrix(true, true);
 
       const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      // 固定上下滿版：只依高度取景，左右可裁切
       const vFov = THREE.MathUtils.degToRad(camera.fov);
-      const fitByH = (size.y * 0.5) / Math.tan(vFov * 0.5);
-      const fitByW = (size.x * 0.5) / (Math.tan(vFov * 0.5) * Math.max(camera.aspect, 0.0001));
-      initialCamZ = Math.max(fitByH, fitByW, Math.abs(size.z) * 1.2) * 1.12;
+      const fitByH = ((size.y || maxDim) * 0.5) / Math.tan(vFov * 0.5);
+      initialCamZ = Math.max(fitByH, 0.01);
       rangeX = maxDim;
       rangeY = maxDim;
 
