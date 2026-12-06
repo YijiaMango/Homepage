@@ -126,6 +126,211 @@
     const loadingEl = document.getElementById('loading');
     const startBtn = document.getElementById('start-btn');
 
+    // 臉部 / 背景光流 / 陀螺儀，加權合成相機 POS
+    const FACE_WEIGHT = 0.72;
+    const BG_WEIGHT = 0.38;
+    const GYRO_WEIGHT = 0.42;
+    const faceSig = { x: 0, y: 0.55, z: initialCamZ, conf: 0 };
+    const bgSig = { x: 0, y: 0.55, z: initialCamZ };
+    const gyroSig = { x: 0, y: 0.55, z: initialCamZ, conf: 0 };
+    let faceBoxNorm = null;
+    let trackingLive = false;
+    let gyroBase = null;
+    let gyroEnabled = false;
+
+    const BG_W = 160;
+    const BG_H = 120;
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = BG_W;
+    bgCanvas.height = BG_H;
+    const bgCtx = bgCanvas.getContext('2d', { willReadFrequently: true });
+    let prevGray = null;
+    let bgAccumX = 0;
+    let bgAccumY = 0;
+    let bgAccumZ = 0;
+
+    function fuseCameraPos() {
+      const faceW = FACE_WEIGHT * faceSig.conf;
+      const bgW = BG_WEIGHT * (0.4 + 0.6 * (1 - faceSig.conf));
+      const gyroW = GYRO_WEIGHT * gyroSig.conf;
+      const sum = faceW + bgW + gyroW || 1;
+      targetX = (faceW * faceSig.x + bgW * bgSig.x + gyroW * gyroSig.x) / sum;
+      targetY = (faceW * faceSig.y + bgW * bgSig.y + gyroW * gyroSig.y) / sum;
+      targetZ = (faceW * faceSig.z + bgW * bgSig.z + gyroW * gyroSig.z) / sum;
+    }
+
+    function trackingStatusText() {
+      const parts = [];
+      if (faceSig.conf > 0.35) parts.push('臉部');
+      parts.push('背景');
+      if (gyroEnabled && gyroSig.conf > 0.5) parts.push('陀螺儀');
+      return `追蹤中：${parts.join(' + ')} 加權控制視角。`;
+    }
+
+    function onDeviceOrientation(e) {
+      if (e.beta == null || e.gamma == null) return;
+      if (!gyroBase) gyroBase = { beta: e.beta, gamma: e.gamma };
+
+      const dGamma = e.gamma - gyroBase.gamma;
+      const dBeta = e.beta - gyroBase.beta;
+      const gx = THREE.MathUtils.clamp((-dGamma / 35) * rangeX, -rangeX, rangeX);
+      const baseY = lookAt.y + 0.12;
+      const gy = THREE.MathUtils.clamp(baseY + (-dBeta / 40) * rangeY, baseY - rangeY, baseY + rangeY);
+      const gz = THREE.MathUtils.clamp(
+        initialCamZ + (-dBeta / 90) * initialCamZ * 0.2,
+        initialCamZ - initialCamZ * 0.35,
+        initialCamZ + initialCamZ * 0.45
+      );
+
+      gyroSig.x += (gx - gyroSig.x) * 0.2;
+      gyroSig.y += (gy - gyroSig.y) * 0.2;
+      gyroSig.z += (gz - gyroSig.z) * 0.2;
+      gyroSig.conf = 1;
+      fuseCameraPos();
+      if (trackingLive) statusText.textContent = trackingStatusText();
+    }
+
+    async function tryEnableGyro() {
+      try {
+        if (typeof DeviceOrientationEvent === 'undefined') return false;
+        if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+          const state = await DeviceOrientationEvent.requestPermission();
+          if (state !== 'granted') return false;
+        }
+        window.addEventListener('deviceorientation', onDeviceOrientation, true);
+        gyroEnabled = true;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function landmarkBounds(landmarks, pad = 0.08) {
+      let minX = 1, minY = 1, maxX = 0, maxY = 0;
+      for (let i = 0; i < landmarks.length; i++) {
+        const p = landmarks[i];
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      return {
+        minX: Math.max(0, minX - pad),
+        minY: Math.max(0, minY - pad),
+        maxX: Math.min(1, maxX + pad),
+        maxY: Math.min(1, maxY + pad)
+      };
+    }
+
+    function inFaceBox(nx, ny, box) {
+      return box && nx >= box.minX && nx <= box.maxX && ny >= box.minY && ny <= box.maxY;
+    }
+
+    function toGray(rgba) {
+      const g = new Float32Array(BG_W * BG_H);
+      for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+        g[j] = rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114;
+      }
+      return g;
+    }
+
+    function samplePatchSAD(curr, prev, x, y, dx, dy, half) {
+      let sad = 0;
+      for (let py = -half; py < half; py++) {
+        const cy = (y + py) * BG_W;
+        const pyy = (y + py + dy) * BG_W;
+        for (let px = -half; px < half; px++) {
+          sad += Math.abs(curr[cy + x + px] - prev[pyy + x + px + dx]);
+        }
+      }
+      return sad;
+    }
+
+    function updateBackgroundTracking() {
+      if (!videoElement.videoWidth) return;
+
+      bgCtx.drawImage(videoElement, 0, 0, BG_W, BG_H);
+      const gray = toGray(bgCtx.getImageData(0, 0, BG_W, BG_H).data);
+      if (!prevGray) {
+        prevGray = gray;
+        return;
+      }
+
+      const step = 18;
+      const half = 4;
+      const search = 4;
+      let sumDx = 0;
+      let sumDy = 0;
+      let sumRadial = 0;
+      let count = 0;
+
+      for (let y = half + search; y < BG_H - half - search; y += step) {
+        for (let x = half + search; x < BG_W - half - search; x += step) {
+          const nx = x / BG_W;
+          const ny = y / BG_H;
+          if (inFaceBox(nx, ny, faceBoxNorm)) continue;
+
+          // 只採樣邊緣／角落，避免臉部殘影干擾
+          const edge = Math.min(nx, ny, 1 - nx, 1 - ny);
+          if (edge > 0.24) continue;
+
+          let best = Infinity;
+          let bdx = 0;
+          let bdy = 0;
+          for (let dy = -search; dy <= search; dy++) {
+            for (let dx = -search; dx <= search; dx++) {
+              const sad = samplePatchSAD(gray, prevGray, x, y, dx, dy, half);
+              if (sad < best) {
+                best = sad;
+                bdx = dx;
+                bdy = dy;
+              }
+            }
+          }
+
+          sumDx += bdx;
+          sumDy += bdy;
+          // 徑向分量：外擴≈靠近，內縮≈遠離
+          const cx = nx - 0.5;
+          const cy = ny - 0.5;
+          const len = Math.hypot(cx, cy) || 1;
+          sumRadial += (bdx / BG_W) * (cx / len) + (bdy / BG_H) * (cy / len);
+          count++;
+        }
+      }
+
+      prevGray = gray;
+      if (!count) return;
+
+      const flowX = sumDx / count;
+      const flowY = sumDy / count;
+      const flowZ = sumRadial / count;
+
+      // 與臉部公式同向：影像特徵右移 → 使用者偏左 → +X
+      bgAccumX += flowX * (rangeX * 0.085);
+      bgAccumY += -flowY * (rangeY * 0.085);
+      bgAccumZ += -flowZ * (initialCamZ * 0.55);
+
+      bgAccumX *= 0.935;
+      bgAccumY *= 0.935;
+      bgAccumZ *= 0.92;
+
+      bgSig.x = THREE.MathUtils.clamp(bgAccumX, -rangeX, rangeX);
+      bgSig.y = THREE.MathUtils.clamp(
+        lookAt.y + 0.12 + bgAccumY,
+        lookAt.y + 0.12 - rangeY,
+        lookAt.y + 0.12 + rangeY
+      );
+      bgSig.z = THREE.MathUtils.clamp(
+        initialCamZ + bgAccumZ,
+        initialCamZ - initialCamZ * 0.35,
+        initialCamZ + initialCamZ * 0.45
+      );
+
+      fuseCameraPos();
+      if (trackingLive) statusText.textContent = trackingStatusText();
+    }
+
     function loadGltf(url) {
       return new Promise((resolve, reject) => {
         new THREE.GLTFLoader().load(url, resolve, undefined, reject);
@@ -173,6 +378,19 @@
       targetX = 0;
       targetY = camera.position.y;
       targetZ = initialCamZ;
+      faceSig.x = 0;
+      faceSig.y = targetY;
+      faceSig.z = targetZ;
+      bgSig.x = 0;
+      bgSig.y = targetY;
+      bgSig.z = targetZ;
+      bgAccumX = 0;
+      bgAccumY = 0;
+      bgAccumZ = 0;
+      gyroSig.x = 0;
+      gyroSig.y = targetY;
+      gyroSig.z = targetZ;
+      gyroBase = null;
     }
 
     async function boot() {
@@ -193,7 +411,7 @@
           frameObject(model);
         })()]);
         loadingEl.classList.remove('show');
-        statusText.textContent = '開啟鏡頭後，緩緩左右前後移動頭部，感受模型景深。';
+        statusText.textContent = '開啟鏡頭後，臉部／背景／陀螺儀（若支援）會加權控制視角。';
         startBtn.disabled = false;
       } catch (err) {
         console.error(err);
@@ -219,25 +437,41 @@
       minTrackingConfidence: 0.5
     });
     faceMesh.onResults((results) => {
-      if (!results.multiFaceLandmarks?.length) return;
-      const nose = results.multiFaceLandmarks[0][1];
-      targetX = (0.5 - nose.x) * rangeX;
-      targetY = lookAt.y + 0.12 + (0.5 - nose.y) * rangeY;
-      targetZ = initialCamZ + nose.z * 2.8;
-      statusText.textContent = '追蹤中：慢慢移動頭部，感受模型與環境的前後層次。';
+      if (!results.multiFaceLandmarks?.length) {
+        faceSig.conf *= 0.85;
+        faceBoxNorm = null;
+        fuseCameraPos();
+        return;
+      }
+      const landmarks = results.multiFaceLandmarks[0];
+      const nose = landmarks[1];
+      faceBoxNorm = landmarkBounds(landmarks, 0.1);
+      faceSig.x = (0.5 - nose.x) * rangeX;
+      faceSig.y = lookAt.y + 0.12 + (0.5 - nose.y) * rangeY;
+      faceSig.z = initialCamZ + nose.z * 2.8;
+      faceSig.conf = Math.min(1, faceSig.conf * 0.55 + 0.45);
+      fuseCameraPos();
     });
 
     startBtn.addEventListener('click', async () => {
       statusText.textContent = '正在開啟相機…';
       startBtn.disabled = true;
       try {
+        // 必須在 user gesture 內請求；失敗就跳過，不擋相機
+        await tryEnableGyro();
+
         const cameraUtil = new Camera(videoElement, {
-          onFrame: async () => { await faceMesh.send({ image: videoElement }); },
+          onFrame: async () => {
+            await faceMesh.send({ image: videoElement });
+            updateBackgroundTracking();
+          },
           width: 640,
           height: 480
         });
         await cameraUtil.start();
+        trackingLive = true;
         startBtn.style.display = 'none';
+        statusText.textContent = trackingStatusText();
       } catch (err) {
         console.error(err);
         statusText.textContent = '無法開啟相機，請確認權限並以 HTTPS 連線。';
