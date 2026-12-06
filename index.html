@@ -150,7 +150,6 @@
     const bgSig = { x: 0, y: 0.55, z: initialCamZ };
     const gyroSig = { x: 0, y: 0.55, z: initialCamZ, conf: 0 };
     let faceBoxNorm = null;
-    let trackingLive = false;
     let gyroBase = null;
     let gyroEnabled = false;
 
@@ -475,7 +474,6 @@
           height: 480
         });
         await cameraUtil.start();
-        trackingLive = true;
         overlayEl.classList.add('hidden');
       } catch (err) {
         console.error(err);
