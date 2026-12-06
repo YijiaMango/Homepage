@@ -121,16 +121,6 @@
     bounce.position.set(-3, 1.5, -2);
     scene.add(bounce);
 
-    // 黑底上用 ShadowMaterial 接影，才看得到影子
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(1, 1),
-      new THREE.ShadowMaterial({ opacity: 0.62 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = 0;
-    ground.receiveShadow = true;
-    scene.add(ground);
-
     const modelRoot = new THREE.Group();
     scene.add(modelRoot);
 
@@ -243,9 +233,6 @@
       orbitYaw = orbitPitch = orbitZoom = 0;
       faceRest = null;
       restCalibLeft = REST_CALIB_FRAMES;
-
-      ground.scale.setScalar(Math.max(maxDim * 5, 2));
-      ground.position.y = 0.001;
 
       const shadowSpan = maxDim * 2.4;
       sun.position.set(maxDim * 1.8, maxDim * 3.2, maxDim * 1.2);
