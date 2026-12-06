@@ -85,22 +85,22 @@
 </head>
 <body>
   <div id="overlay">
-    <h1>庭院 · 盆栽</h1>
-    <p id="status">載入庭院光氛與主體盆栽中…</p>
+    <h1>庭院 · 模型</h1>
+    <p id="status">載入庭院光氛與主體模型中…</p>
     <button id="start-btn" disabled>開啟攝影機體驗</button>
   </div>
-  <div id="loading" class="show">準備庭院…</div>
+  <div id="loading" class="show">準備模型…</div>
   <video id="webcam" playsinline></video>
 
   <script>
-    const PLANT_URL = 'assets/potted_plant_01/potted_plant_01_1k.gltf';
+    const MODEL_URL = '20261206041409_Yijia_01.glb';
     const HDR_URL = 'assets/courtyard_1k.hdr';
 
     const scene = new THREE.Scene();
     const lookAt = new THREE.Vector3(0, 0.42, 0);
-    const initialCamZ = 2.35;
-    const rangeX = 1.35;
-    const rangeY = 0.85;
+    let initialCamZ = 2.35;
+    let rangeX = 1.35;
+    let rangeY = 0.85;
 
     const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.05, 80);
     camera.position.set(0, 0.55, initialCamZ);
@@ -122,8 +122,8 @@
     bounce.position.set(-3, 1.5, -2);
     scene.add(bounce);
 
-    const plantRoot = new THREE.Group();
-    scene.add(plantRoot);
+    const modelRoot = new THREE.Group();
+    scene.add(modelRoot);
 
     let targetX = 0;
     let targetY = 0.55;
@@ -168,17 +168,26 @@
       const center = box.getCenter(new THREE.Vector3());
       object3d.position.sub(center);
       object3d.position.y += size.y * 0.5;
+
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const fitDist = maxDim / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
+      initialCamZ = fitDist * 1.55;
+      rangeX = maxDim * 0.55;
+      rangeY = maxDim * 0.35;
+
       lookAt.set(0, size.y * 0.45, 0);
-      camera.position.set(0, lookAt.y + 0.12, initialCamZ);
+      camera.position.set(0, lookAt.y + maxDim * 0.05, initialCamZ);
+      targetX = 0;
       targetY = camera.position.y;
+      targetZ = initialCamZ;
     }
 
     async function boot() {
       try {
         await Promise.all([loadEnv(), (async () => {
-          const gltf = await loadGltf(PLANT_URL);
-          const plant = gltf.scene;
-          plant.traverse((obj) => {
+          const gltf = await loadGltf(MODEL_URL);
+          const model = gltf.scene;
+          model.traverse((obj) => {
             if (obj.isMesh) {
               obj.castShadow = false;
               obj.receiveShadow = false;
@@ -187,16 +196,16 @@
               }
             }
           });
-          plantRoot.add(plant);
-          frameObject(plant);
+          modelRoot.add(model);
+          frameObject(model);
         })()]);
         loadingEl.classList.remove('show');
-        statusText.textContent = '開啟鏡頭後，緩緩左右前後移動頭部，感受庭院景深。';
+        statusText.textContent = '開啟鏡頭後，緩緩左右前後移動頭部，感受模型景深。';
         startBtn.disabled = false;
       } catch (err) {
         console.error(err);
         loadingEl.classList.remove('show');
-        statusText.textContent = '盆栽載入失敗，請稍後再試。';
+        statusText.textContent = '模型載入失敗，請確認 GLB 路徑。';
       }
     }
 
@@ -222,7 +231,7 @@
       targetX = (0.5 - nose.x) * rangeX;
       targetY = lookAt.y + 0.12 + (0.5 - nose.y) * rangeY;
       targetZ = initialCamZ + nose.z * 2.8;
-      statusText.textContent = '追蹤中：慢慢移動頭部，感受盆栽與庭院的前後層次。';
+      statusText.textContent = '追蹤中：慢慢移動頭部，感受模型與環境的前後層次。';
     });
 
     startBtn.addEventListener('click', async () => {
@@ -246,7 +255,7 @@
     function animate() {
       requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
-      plantRoot.rotation.y = Math.sin(t * 0.15) * 0.04;
+      modelRoot.rotation.y = Math.sin(t * 0.15) * 0.04;
 
       camera.position.x += (targetX - camera.position.x) * 0.07;
       camera.position.y += (targetY - camera.position.y) * 0.07;
