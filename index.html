@@ -123,12 +123,13 @@
     const loadingEl = document.getElementById('loading');
     const startBtn = document.getElementById('start-btn');
 
-    // 正規化 yaw/pitch/zoom（約 -1..1），再轉大角度軌道相機——避免加權平均把位移沖淡
-    const YAW_MAX = 0.95;   // ~54°
-    const PITCH_MAX = 0.62; // ~35°
-    const ZOOM_RANGE = 0.5;
-    const CAM_LERP = 0.38;
-    const MODEL_YAW = 0.7;
+    // 正規化 yaw/pitch/zoom → 大角度軌道。相對靜止姿放大，小動作也能滿舵
+    const YAW_MAX = 1.45;    // ~83°
+    const PITCH_MAX = 0.95;  // ~54°
+    const ZOOM_RANGE = 0.62;
+    const CAM_LERP = 0.5;
+    const MODEL_YAW = 1.15;
+    const FACE_GAIN = 18;
     const faceSig = { yaw: 0, pitch: 0, zoom: 0, conf: 0 };
     const bgSig = { yaw: 0, pitch: 0, zoom: 0 };
     const gyroSig = { yaw: 0, pitch: 0, zoom: 0, conf: 0 };
@@ -136,6 +137,7 @@
     let orbitPitch = 0;
     let orbitZoom = 0;
     let faceBoxNorm = null;
+    let faceRest = null;
     let gyroBase = null;
     let gyroEnabled = false;
 
@@ -155,23 +157,22 @@
       let pitch;
       let zoom;
 
-      if (faceSig.conf > 0.2) {
-        // 臉部當主訊號，背景／陀螺儀當加成（不互相沖淡）
-        yaw = faceSig.yaw + bgSig.yaw * 0.55 + gyroSig.yaw * 0.7 * gyroSig.conf;
-        pitch = faceSig.pitch + bgSig.pitch * 0.55 + gyroSig.pitch * 0.7 * gyroSig.conf;
-        zoom = faceSig.zoom + bgSig.zoom * 0.4 + gyroSig.zoom * 0.5 * gyroSig.conf;
+      if (faceSig.conf > 0.15) {
+        yaw = faceSig.yaw + bgSig.yaw * 0.8 + gyroSig.yaw * 0.95 * gyroSig.conf;
+        pitch = faceSig.pitch + bgSig.pitch * 0.8 + gyroSig.pitch * 0.95 * gyroSig.conf;
+        zoom = faceSig.zoom + bgSig.zoom * 0.6 + gyroSig.zoom * 0.7 * gyroSig.conf;
       } else if (gyroSig.conf > 0.5) {
-        yaw = gyroSig.yaw + bgSig.yaw * 0.65;
-        pitch = gyroSig.pitch + bgSig.pitch * 0.65;
-        zoom = gyroSig.zoom + bgSig.zoom * 0.45;
+        yaw = gyroSig.yaw + bgSig.yaw * 0.85;
+        pitch = gyroSig.pitch + bgSig.pitch * 0.85;
+        zoom = gyroSig.zoom + bgSig.zoom * 0.6;
       } else {
         yaw = bgSig.yaw;
         pitch = bgSig.pitch;
         zoom = bgSig.zoom;
       }
 
-      orbitYaw = THREE.MathUtils.clamp(yaw, -1.35, 1.35);
-      orbitPitch = THREE.MathUtils.clamp(pitch, -1.2, 1.2);
+      orbitYaw = THREE.MathUtils.clamp(yaw, -1.6, 1.6);
+      orbitPitch = THREE.MathUtils.clamp(pitch, -1.45, 1.45);
       orbitZoom = THREE.MathUtils.clamp(zoom, -1, 1);
 
       const yawRad = orbitYaw * YAW_MAX;
@@ -188,13 +189,14 @@
 
       const dGamma = e.gamma - gyroBase.gamma;
       const dBeta = e.beta - gyroBase.beta;
-      const gy = THREE.MathUtils.clamp(-dGamma / 18, -1.3, 1.3);
-      const gp = THREE.MathUtils.clamp(-dBeta / 22, -1.3, 1.3);
-      const gz = THREE.MathUtils.clamp(-dBeta / 40, -1, 1);
+      // ~6° 傾斜就接近滿舵
+      const gy = THREE.MathUtils.clamp(-dGamma / 6, -1.6, 1.6);
+      const gp = THREE.MathUtils.clamp(-dBeta / 7, -1.5, 1.5);
+      const gz = THREE.MathUtils.clamp(-dBeta / 18, -1, 1);
 
-      gyroSig.yaw += (gy - gyroSig.yaw) * 0.5;
-      gyroSig.pitch += (gp - gyroSig.pitch) * 0.5;
-      gyroSig.zoom += (gz - gyroSig.zoom) * 0.5;
+      gyroSig.yaw += (gy - gyroSig.yaw) * 0.65;
+      gyroSig.pitch += (gp - gyroSig.pitch) * 0.65;
+      gyroSig.zoom += (gz - gyroSig.zoom) * 0.65;
       gyroSig.conf = 1;
       fuseCameraPos();
     }
@@ -315,9 +317,9 @@
       const flowY = sumDy / count;
       const flowZ = sumRadial / count;
 
-      bgAccumYaw += flowX * 0.085;
-      bgAccumPitch += -flowY * 0.085;
-      bgAccumZoom += -flowZ * 2.2;
+      bgAccumYaw += flowX * 0.2;
+      bgAccumPitch += -flowY * 0.2;
+      bgAccumZoom += -flowZ * 3.5;
 
       bgAccumYaw *= 0.96;
       bgAccumPitch *= 0.96;
@@ -382,6 +384,7 @@
       gyroSig.yaw = gyroSig.pitch = gyroSig.zoom = 0;
       bgAccumYaw = bgAccumPitch = bgAccumZoom = 0;
       orbitYaw = orbitPitch = orbitZoom = 0;
+      faceRest = null;
       gyroBase = null;
     }
 
@@ -436,11 +439,28 @@
       const landmarks = results.multiFaceLandmarks[0];
       const nose = landmarks[1];
       faceBoxNorm = landmarkBounds(landmarks, 0.1);
-      // 鼻子偏一點就接近滿舵，軌道角會很明顯
-      faceSig.yaw = THREE.MathUtils.clamp((0.5 - nose.x) * 4.2, -1.35, 1.35);
-      faceSig.pitch = THREE.MathUtils.clamp((0.5 - nose.y) * 3.6, -1.2, 1.2);
-      faceSig.zoom = THREE.MathUtils.clamp(-nose.z * 5.5, -1, 1);
-      faceSig.conf = Math.min(1, faceSig.conf * 0.5 + 0.5);
+      const faceCx = (faceBoxNorm.minX + faceBoxNorm.maxX) * 0.5;
+      const faceCy = (faceBoxNorm.minY + faceBoxNorm.maxY) * 0.5;
+
+      if (!faceRest) {
+        faceRest = { x: nose.x, y: nose.y, z: nose.z || 0, cx: faceCx, cy: faceCy };
+      } else {
+        // 極慢跟隨，避免靜止姿被動作拖走
+        faceRest.x += (nose.x - faceRest.x) * 0.008;
+        faceRest.y += (nose.y - faceRest.y) * 0.008;
+        faceRest.z += ((nose.z || 0) - faceRest.z) * 0.008;
+        faceRest.cx += (faceCx - faceRest.cx) * 0.008;
+        faceRest.cy += (faceCy - faceRest.cy) * 0.008;
+      }
+
+      const yawFromRest = (faceRest.x - nose.x) * FACE_GAIN;
+      const pitchFromRest = (faceRest.y - nose.y) * FACE_GAIN;
+      const yawFromBox = (faceRest.cx - faceCx) * (FACE_GAIN * 0.85);
+      const pitchFromBox = (faceRest.cy - faceCy) * (FACE_GAIN * 0.85);
+      faceSig.yaw = THREE.MathUtils.clamp(yawFromRest + yawFromBox, -1.6, 1.6);
+      faceSig.pitch = THREE.MathUtils.clamp(pitchFromRest + pitchFromBox, -1.45, 1.45);
+      faceSig.zoom = THREE.MathUtils.clamp((faceRest.z - (nose.z || 0)) * 12, -1, 1);
+      faceSig.conf = Math.min(1, faceSig.conf * 0.45 + 0.55);
       fuseCameraPos();
     });
 
@@ -475,11 +495,11 @@
       camera.position.z += (targetZ - camera.position.z) * CAM_LERP;
 
       const modelYaw = -orbitYaw * MODEL_YAW + Math.sin(t * 0.12) * 0.03;
-      const modelPitch = orbitPitch * 0.35;
+      const modelPitch = orbitPitch * 0.55;
       modelRoot.rotation.y += (modelYaw - modelRoot.rotation.y) * CAM_LERP;
       modelRoot.rotation.x += (modelPitch - modelRoot.rotation.x) * CAM_LERP;
-      modelRoot.position.x += (-Math.sin(orbitYaw * YAW_MAX) * initialCamZ * 0.18 - modelRoot.position.x) * CAM_LERP;
-      modelRoot.position.y += (Math.sin(orbitPitch * PITCH_MAX) * initialCamZ * 0.1 - modelRoot.position.y) * CAM_LERP;
+      modelRoot.position.x += (-Math.sin(orbitYaw * YAW_MAX) * initialCamZ * 0.32 - modelRoot.position.x) * CAM_LERP;
+      modelRoot.position.y += (Math.sin(orbitPitch * PITCH_MAX) * initialCamZ * 0.2 - modelRoot.position.y) * CAM_LERP;
 
       camera.lookAt(lookAt);
       renderer.render(scene, camera);
