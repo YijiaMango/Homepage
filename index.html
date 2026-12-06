@@ -37,6 +37,7 @@
     }
     #overlay.hidden { display: none; }
     #status {
+      display: none;
       margin: 0;
       color: var(--muted);
       font-size: 0.85rem;
@@ -46,6 +47,7 @@
       font-family: "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
       max-width: min(320px, calc(100vw - 40px));
     }
+    #status.show { display: block; }
     #start-btn {
       pointer-events: auto;
       padding: 10px 14px;
@@ -87,7 +89,7 @@
 </head>
 <body>
   <div id="overlay">
-    <p id="status">載入庭院光氛與主體模型中…</p>
+    <p id="status"></p>
     <button id="start-btn" disabled>開啟攝影機體驗</button>
   </div>
   <div id="loading" class="show">準備模型…</div>
@@ -134,6 +136,11 @@
     const statusText = document.getElementById('status');
     const loadingEl = document.getElementById('loading');
     const startBtn = document.getElementById('start-btn');
+
+    function showStatus(msg) {
+      statusText.textContent = msg || '';
+      statusText.classList.toggle('show', Boolean(msg));
+    }
 
     // 臉部 / 背景光流 / 陀螺儀，加權合成相機 POS
     const FACE_WEIGHT = 0.72;
@@ -410,12 +417,12 @@
           frameObject(model);
         })()]);
         loadingEl.classList.remove('show');
-        statusText.textContent = '開啟鏡頭後，臉部／背景／陀螺儀（若支援）會加權控制視角。';
+        showStatus('');
         startBtn.disabled = false;
       } catch (err) {
         console.error(err);
         loadingEl.classList.remove('show');
-        statusText.textContent = '模型載入失敗，請確認 GLB 路徑。';
+        showStatus('模型載入失敗，請確認 GLB 路徑。');
       }
     }
 
@@ -453,7 +460,7 @@
     });
 
     startBtn.addEventListener('click', async () => {
-      statusText.textContent = '正在開啟相機…';
+      showStatus('');
       startBtn.disabled = true;
       try {
         // 必須在 user gesture 內請求；失敗就跳過，不擋相機
@@ -472,7 +479,7 @@
         overlayEl.classList.add('hidden');
       } catch (err) {
         console.error(err);
-        statusText.textContent = '無法開啟相機，請確認權限並以 HTTPS 連線。';
+        showStatus('無法開啟相機，請確認權限並以 HTTPS 連線。');
         startBtn.disabled = false;
       }
     });
