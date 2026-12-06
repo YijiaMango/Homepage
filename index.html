@@ -215,18 +215,23 @@
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
       object3d.position.sub(center);
+      // 腳底貼 y=0，幾何中心在 size.y/2
       object3d.position.y += size.y * 0.5;
 
+      const midY = size.y * 0.5;
       const maxDim = Math.max(size.x, size.y, size.z) || 1;
-      const fitDist = maxDim / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
-      initialCamZ = fitDist * 1.05;
+      const vFov = THREE.MathUtils.degToRad(camera.fov);
+      const fitByH = (size.y * 0.5) / Math.tan(vFov * 0.5);
+      const fitByW = (size.x * 0.5) / (Math.tan(vFov * 0.5) * Math.max(camera.aspect, 0.0001));
+      initialCamZ = Math.max(fitByH, fitByW, size.z * 1.2) * 1.12;
       rangeX = maxDim;
       rangeY = maxDim;
 
-      lookAt.set(0, size.y * 0.45, 0);
-      camera.position.set(0, lookAt.y, initialCamZ);
+      // 相機對準模型上下正中
+      lookAt.set(0, midY, 0);
+      camera.position.set(0, midY, initialCamZ);
       targetX = 0;
-      targetY = lookAt.y;
+      targetY = midY;
       targetZ = initialCamZ;
       faceSig.yaw = faceSig.pitch = faceSig.zoom = 0;
       faceSig.conf = 0;
@@ -235,8 +240,8 @@
       restCalibLeft = REST_CALIB_FRAMES;
 
       const shadowSpan = maxDim * 2.4;
-      sun.position.set(maxDim * 1.8, maxDim * 3.2, maxDim * 1.2);
-      sun.target.position.set(0, size.y * 0.3, 0);
+      sun.position.set(maxDim * 1.8, midY + maxDim * 2.4, maxDim * 1.2);
+      sun.target.position.set(0, midY, 0);
       sun.target.updateMatrixWorld();
       sun.shadow.camera.near = 0.1;
       sun.shadow.camera.far = maxDim * 10;
