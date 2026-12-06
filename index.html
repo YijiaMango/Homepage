@@ -52,6 +52,32 @@
       opacity: 0.45;
       cursor: not-allowed;
     }
+    #strength-bar {
+      position: absolute;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%);
+      z-index: 11;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      width: min(320px, calc(100vw - 40px));
+      pointer-events: auto;
+      font-family: "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
+    }
+    #strength-bar.show { display: flex; }
+    #strength {
+      flex: 1;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    #strength-val {
+      min-width: 2.2em;
+      text-align: right;
+      font-size: 12px;
+      color: var(--muted);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+    }
     #loading {
       position: absolute;
       inset: 0;
@@ -78,6 +104,10 @@
 <body>
   <div id="overlay">
     <button id="start-btn" disabled>開始</button>
+  </div>
+  <div id="strength-bar">
+    <input id="strength" type="range" min="0" max="100" value="50" step="1" aria-label="強度">
+    <span id="strength-val">50</span>
   </div>
   <div id="loading" class="show"></div>
   <video id="webcam" playsinline></video>
@@ -122,27 +152,40 @@
     const overlayEl = document.getElementById('overlay');
     const loadingEl = document.getElementById('loading');
     const startBtn = document.getElementById('start-btn');
+    const strengthBar = document.getElementById('strength-bar');
+    const strengthSlider = document.getElementById('strength');
+    const strengthVal = document.getElementById('strength-val');
 
-    // 只用人臉／人物追蹤驅動軌道相機
+    // 只用人臉／人物追蹤驅動軌道相機；50 = 基準強度 1.0
     const YAW_MAX = 0.88;   // ~50°
     const PITCH_MAX = 0.58; // ~33°
     const ZOOM_RANGE = 0.4;
     const CAM_LERP = 0.22;
     const MODEL_YAW = 0.58;
     const FACE_GAIN = 11;
+    const STRENGTH_KEY = 'homepage-track-strength';
     const faceSig = { yaw: 0, pitch: 0, zoom: 0, conf: 0 };
     let orbitYaw = 0;
     let orbitPitch = 0;
     let orbitZoom = 0;
     let faceRest = null;
+    let strength = 1;
+
+    function readStrength() {
+      const raw = Number(strengthSlider.value);
+      strength = Math.max(0, raw) / 50;
+      strengthVal.textContent = String(raw);
+      try { localStorage.setItem(STRENGTH_KEY, String(raw)); } catch (_) {}
+    }
 
     function applyFaceCamera() {
-      const yaw = faceSig.conf > 0.15 ? faceSig.yaw : 0;
-      const pitch = faceSig.conf > 0.15 ? faceSig.pitch : 0;
-      const zoom = faceSig.conf > 0.15 ? faceSig.zoom : 0;
+      const s = strength;
+      const yaw = faceSig.conf > 0.15 ? faceSig.yaw * s : 0;
+      const pitch = faceSig.conf > 0.15 ? faceSig.pitch * s : 0;
+      const zoom = faceSig.conf > 0.15 ? faceSig.zoom * s : 0;
 
-      orbitYaw = THREE.MathUtils.clamp(yaw, -1.2, 1.2);
-      orbitPitch = THREE.MathUtils.clamp(pitch, -1.15, 1.15);
+      orbitYaw = THREE.MathUtils.clamp(yaw, -1.6, 1.6);
+      orbitPitch = THREE.MathUtils.clamp(pitch, -1.45, 1.45);
       orbitZoom = THREE.MathUtils.clamp(zoom, -1, 1);
 
       const yawRad = orbitYaw * YAW_MAX;
@@ -152,6 +195,16 @@
       targetZ = Math.cos(yawRad) * Math.cos(pitchRad) * radius;
       targetY = lookAt.y + Math.sin(pitchRad) * radius;
     }
+
+    try {
+      const saved = localStorage.getItem(STRENGTH_KEY);
+      if (saved != null && saved !== '') strengthSlider.value = String(THREE.MathUtils.clamp(Number(saved), 0, 100));
+    } catch (_) {}
+    readStrength();
+    strengthSlider.addEventListener('input', () => {
+      readStrength();
+      applyFaceCamera();
+    });
 
     function landmarkBounds(landmarks, pad = 0.08) {
       let minX = 1, minY = 1, maxX = 0, maxY = 0;
@@ -309,6 +362,7 @@
         });
         await cameraUtil.start();
         overlayEl.classList.add('hidden');
+        strengthBar.classList.add('show');
       } catch (err) {
         console.error(err);
         startBtn.disabled = false;
