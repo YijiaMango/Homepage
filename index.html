@@ -90,6 +90,7 @@
     scene.background = new THREE.Color(0x000000);
     const lookAt = new THREE.Vector3(0, 0.42, 0);
     let initialCamZ = 2.35;
+    let framedHeight = 1;
     let rangeX = 1.35;
     let rangeY = 0.85;
 
@@ -211,6 +212,13 @@
       });
     }
 
+    // object-fit: cover（高度）——上下頂滿，左右可裁
+    function applyVerticalCoverFraming() {
+      const vFov = THREE.MathUtils.degToRad(camera.fov);
+      const cover = 0.92; // <1 再往前一點，確保真的上下滿版
+      initialCamZ = Math.max((framedHeight * 0.5) / Math.tan(vFov * 0.5) * cover, 0.01);
+    }
+
     function frameObject(object3d) {
       // 幾何中心對準世界原點，相機對 (0,0,0) 上下左右置中
       object3d.updateWorldMatrix(true, true);
@@ -223,12 +231,10 @@
       object3d.updateWorldMatrix(true, true);
 
       const maxDim = Math.max(size.x, size.y, size.z) || 1;
-      // 固定上下滿版：只依高度取景，左右可裁切
-      const vFov = THREE.MathUtils.degToRad(camera.fov);
-      const fitByH = ((size.y || maxDim) * 0.5) / Math.tan(vFov * 0.5);
-      initialCamZ = Math.max(fitByH, 0.01);
+      framedHeight = Math.max(size.y, 0.0001);
       rangeX = maxDim;
       rangeY = maxDim;
+      applyVerticalCoverFraming();
 
       lookAt.set(0, 0, 0);
       camera.position.set(0, 0, initialCamZ);
@@ -285,6 +291,15 @@
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      const prevZ = initialCamZ;
+      applyVerticalCoverFraming();
+      if (prevZ > 0) {
+        const scale = initialCamZ / prevZ;
+        targetX *= scale;
+        targetY *= scale;
+        targetZ *= scale;
+        camera.position.multiplyScalar(scale);
+      }
     });
 
     const faceMesh = new FaceMesh({
