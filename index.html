@@ -66,21 +66,72 @@
       font-family: "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
     }
     #loading.show { opacity: 1; }
-    #webcam { display: none; }
+    #webcam { display: none; position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    #browser-tip {
+      display: none;
+      position: absolute;
+      left: 50%;
+      top: 18px;
+      transform: translateX(-50%);
+      z-index: 20;
+      width: min(340px, calc(100vw - 28px));
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: rgba(18, 22, 18, 0.82);
+      border: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 0.82rem;
+      line-height: 1.5;
+      font-family: "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
+      text-align: center;
+    }
+    #browser-tip.show { display: block; }
+    #browser-tip strong { color: var(--text); font-weight: 600; }
+    #browser-tip .actions {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    #browser-tip button {
+      pointer-events: auto;
+      padding: 8px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      background: var(--accent);
+      color: #f7faf4;
+      border: none;
+      border-radius: 999px;
+      font-family: inherit;
+    }
+    #browser-tip button.secondary {
+      background: transparent;
+      border: 1px solid var(--line);
+      color: var(--text);
+    }
   </style>
 
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/RGBELoader.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
 </head>
 <body>
+  <div id="browser-tip">
+    <strong>請用系統瀏覽器開啟</strong><br>
+    LINE／App 內建瀏覽器常會卡住相機。iPhone：右上角 ⋯ → 在 Safari 開啟。
+    <div class="actions">
+      <button type="button" id="open-external">嘗試外開</button>
+      <button type="button" id="copy-link" class="secondary">複製連結</button>
+      <button type="button" id="dismiss-tip" class="secondary">仍要試</button>
+    </div>
+  </div>
   <div id="overlay">
     <button id="start-btn" disabled>開始</button>
   </div>
   <div id="loading" class="show"></div>
-  <video id="webcam" playsinline></video>
+  <video id="webcam" playsinline webkit-playsinline muted autoplay></video>
 
   <script>
     const MODEL_URL = '20261206041409_Yijia_01.glb';
@@ -122,6 +173,8 @@
     const overlayEl = document.getElementById('overlay');
     const loadingEl = document.getElementById('loading');
     const startBtn = document.getElementById('start-btn');
+    const browserTip = document.getElementById('browser-tip');
+    const videoElement = document.getElementById('webcam');
 
     // 只用人臉／人物追蹤；STRENGTH=0.2 對應拉桿 10
     const YAW_MAX = 0.88;   // ~50°
@@ -138,6 +191,45 @@
     let orbitZoom = 0;
     let faceRest = null;
     let restCalibLeft = REST_CALIB_FRAMES;
+    let faceMeshReady = false;
+    let trackingActive = false;
+    let faceSending = false;
+    let mediaStream = null;
+    let lastFaceAt = 0;
+
+    const ua = navigator.userAgent || '';
+    const isInAppBrowser = /Line\/|FBAN|FBAV|Instagram|MicroMessenger|Twitter/i.test(ua);
+    const isAndroid = /Android/i.test(ua);
+    const isIOS = /iPhone|iPad|iPod/i.test(ua);
+
+    if (isInAppBrowser) browserTip.classList.add('show');
+
+    document.getElementById('dismiss-tip').addEventListener('click', () => {
+      browserTip.classList.remove('show');
+    });
+    document.getElementById('copy-link').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(location.href);
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = location.href;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+    });
+    document.getElementById('open-external').addEventListener('click', () => {
+      const url = location.href;
+      if (isAndroid) {
+        const hostPath = url.replace(/^https?:\/\//, '');
+        location.href = `intent://${hostPath}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+        return;
+      }
+      // iOS／其他：盡量跳出；多數仍需手動「用 Safari 開啟」
+      const opened = window.open(url, '_blank');
+      if (!opened) location.href = url;
+    });
 
     function applyFaceCamera() {
       const yaw = faceSig.conf > 0.15 ? faceSig.yaw * STRENGTH : 0;
@@ -227,38 +319,13 @@
       restCalibLeft = REST_CALIB_FRAMES;
     }
 
-    async function boot() {
-      try {
-        await Promise.all([loadEnv(), (async () => {
-          const gltf = await loadGltf(MODEL_URL);
-          const model = gltf.scene;
-          model.traverse((obj) => {
-            if (obj.isMesh) {
-              obj.castShadow = false;
-              obj.receiveShadow = false;
-              if (obj.material) {
-                obj.material.envMapIntensity = 0.85;
-              }
-            }
-          });
-          modelRoot.add(model);
-          frameObject(model);
-        })()]);
-        loadingEl.classList.remove('show');
-        startBtn.disabled = false;
-      } catch (err) {
-        console.error(err);
-        loadingEl.classList.remove('show');
-      }
+    function withTimeout(promise, ms, label) {
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timeout`)), ms))
+      ]);
     }
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
-    const videoElement = document.getElementById('webcam');
     const faceMesh = new FaceMesh({
       locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
     });
@@ -269,6 +336,7 @@
       minTrackingConfidence: 0.5
     });
     faceMesh.onResults((results) => {
+      lastFaceAt = performance.now();
       if (!results.multiFaceLandmarks?.length) {
         faceSig.conf *= 0.85;
         applyFaceCamera();
@@ -317,25 +385,149 @@
       applyFaceCamera();
     });
 
+    async function boot() {
+      try {
+        await Promise.all([
+          loadEnv(),
+          (async () => {
+            const gltf = await loadGltf(MODEL_URL);
+            const model = gltf.scene;
+            model.traverse((obj) => {
+              if (obj.isMesh) {
+                obj.castShadow = false;
+                obj.receiveShadow = false;
+                if (obj.material) {
+                  obj.material.envMapIntensity = 0.85;
+                }
+              }
+            });
+            modelRoot.add(model);
+            frameObject(model);
+          })(),
+          (async () => {
+            try {
+              await withTimeout(faceMesh.initialize(), 20000, 'FaceMesh');
+              faceMeshReady = true;
+            } catch (err) {
+              console.error(err);
+              faceMeshReady = false;
+            }
+          })()
+        ]);
+        loadingEl.classList.remove('show');
+        startBtn.disabled = false;
+      } catch (err) {
+        console.error(err);
+        loadingEl.classList.remove('show');
+        startBtn.disabled = false;
+      }
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    async function pumpFaceMesh() {
+      if (!trackingActive || !faceMeshReady) return;
+      if (faceSending || videoElement.readyState < 2) {
+        requestAnimationFrame(pumpFaceMesh);
+        return;
+      }
+      faceSending = true;
+      try {
+        await faceMesh.send({ image: videoElement });
+      } catch (err) {
+        console.error(err);
+      } finally {
+        faceSending = false;
+        if (trackingActive) requestAnimationFrame(pumpFaceMesh);
+      }
+    }
+
+    async function startCameraTracking() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('no getUserMedia');
+      }
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: 'user',
+          width: { ideal: 640 },
+          height: { ideal: 480 }
+        }
+      });
+      videoElement.srcObject = mediaStream;
+      videoElement.muted = true;
+      videoElement.setAttribute('playsinline', 'true');
+      videoElement.setAttribute('webkit-playsinline', 'true');
+      await videoElement.play().catch(() => {});
+      trackingActive = true;
+      lastFaceAt = performance.now();
+      pumpFaceMesh();
+    }
+
+    // 相機失敗／App 內瀏覽器：手指拖曳仍可轉視角，避免整頁像當掉
+    let pointerDragging = false;
+    let pointerId = null;
+    let pointerLastX = 0;
+    let pointerLastY = 0;
+    const pointerOrbit = { yaw: 0, pitch: 0 };
+
+    function applyPointerOrbit() {
+      if (faceSig.conf > 0.35 && performance.now() - lastFaceAt < 800) return;
+      orbitYaw = THREE.MathUtils.clamp(pointerOrbit.yaw, -1.2, 1.2);
+      orbitPitch = THREE.MathUtils.clamp(pointerOrbit.pitch, -1.0, 1.0);
+      orbitZoom = 0;
+      const yawRad = orbitYaw * YAW_MAX;
+      const pitchRad = orbitPitch * PITCH_MAX;
+      const radius = initialCamZ;
+      targetX = Math.sin(yawRad) * Math.cos(pitchRad) * radius;
+      targetZ = Math.cos(yawRad) * Math.cos(pitchRad) * radius;
+      targetY = lookAt.y + Math.sin(pitchRad) * radius;
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      pointerDragging = true;
+      pointerId = e.pointerId;
+      pointerLastX = e.clientX;
+      pointerLastY = e.clientY;
+      renderer.domElement.setPointerCapture(pointerId);
+    });
+    renderer.domElement.addEventListener('pointermove', (e) => {
+      if (!pointerDragging || e.pointerId !== pointerId) return;
+      const dx = e.clientX - pointerLastX;
+      const dy = e.clientY - pointerLastY;
+      pointerLastX = e.clientX;
+      pointerLastY = e.clientY;
+      pointerOrbit.yaw += dx / window.innerWidth * 2.4;
+      pointerOrbit.pitch += dy / window.innerHeight * 1.8;
+      applyPointerOrbit();
+    });
+    function endPointer(e) {
+      if (e.pointerId !== pointerId) return;
+      pointerDragging = false;
+      pointerId = null;
+    }
+    renderer.domElement.addEventListener('pointerup', endPointer);
+    renderer.domElement.addEventListener('pointercancel', endPointer);
+
     startBtn.addEventListener('click', async () => {
       startBtn.disabled = true;
+      browserTip.classList.remove('show');
+      faceRest = null;
+      restCalibLeft = REST_CALIB_FRAMES;
       try {
-        faceRest = null;
-        restCalibLeft = REST_CALIB_FRAMES;
-        const cameraUtil = new Camera(videoElement, {
-          onFrame: async () => {
-            if (videoElement.readyState >= 2) {
-              await faceMesh.send({ image: videoElement });
-            }
-          },
-          width: 640,
-          height: 480
-        });
-        await cameraUtil.start();
+        if (faceMeshReady) {
+          await startCameraTracking();
+        }
         overlayEl.classList.add('hidden');
       } catch (err) {
         console.error(err);
-        startBtn.disabled = false;
+        // 相機掛了也不卡死：進入手勢模式
+        overlayEl.classList.add('hidden');
+        if (isInAppBrowser) browserTip.classList.add('show');
       }
     });
 
