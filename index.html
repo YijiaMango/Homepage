@@ -124,11 +124,12 @@
     const startBtn = document.getElementById('start-btn');
 
     // 臉部 / 背景光流 / 陀螺儀，加權合成相機 POS
-    const FACE_WEIGHT = 0.78;
-    const BG_WEIGHT = 0.5;
-    const GYRO_WEIGHT = 0.55;
-    const FACE_GAIN = 1.75;
-    const CAM_LERP = 0.16;
+    const FACE_WEIGHT = 0.85;
+    const BG_WEIGHT = 0.55;
+    const GYRO_WEIGHT = 0.65;
+    const FACE_GAIN = 2.8;
+    const TRAVEL = 1.65; // clamp 可超出 base range，位移更誇張
+    const CAM_LERP = 0.28;
     const faceSig = { x: 0, y: 0.55, z: initialCamZ, conf: 0 };
     const bgSig = { x: 0, y: 0.55, z: initialCamZ };
     const gyroSig = { x: 0, y: 0.55, z: initialCamZ, conf: 0 };
@@ -163,18 +164,20 @@
 
       const dGamma = e.gamma - gyroBase.gamma;
       const dBeta = e.beta - gyroBase.beta;
-      const gx = THREE.MathUtils.clamp((-dGamma / 16) * rangeX, -rangeX, rangeX);
+      const limX = rangeX * TRAVEL;
+      const limY = rangeY * TRAVEL;
+      const gx = THREE.MathUtils.clamp((-dGamma / 8) * limX, -limX, limX);
       const baseY = lookAt.y + 0.12;
-      const gy = THREE.MathUtils.clamp(baseY + (-dBeta / 18) * rangeY, baseY - rangeY, baseY + rangeY);
+      const gy = THREE.MathUtils.clamp(baseY + (-dBeta / 9) * limY, baseY - limY, baseY + limY);
       const gz = THREE.MathUtils.clamp(
-        initialCamZ + (-dBeta / 50) * initialCamZ * 0.45,
-        initialCamZ - initialCamZ * 0.55,
-        initialCamZ + initialCamZ * 0.65
+        initialCamZ + (-dBeta / 28) * initialCamZ * 0.75,
+        initialCamZ - initialCamZ * 0.75,
+        initialCamZ + initialCamZ * 0.9
       );
 
-      gyroSig.x += (gx - gyroSig.x) * 0.32;
-      gyroSig.y += (gy - gyroSig.y) * 0.32;
-      gyroSig.z += (gz - gyroSig.z) * 0.32;
+      gyroSig.x += (gx - gyroSig.x) * 0.45;
+      gyroSig.y += (gy - gyroSig.y) * 0.45;
+      gyroSig.z += (gz - gyroSig.z) * 0.45;
       gyroSig.conf = 1;
       fuseCameraPos();
     }
@@ -296,24 +299,26 @@
       const flowZ = sumRadial / count;
 
       // 與臉部公式同向：影像特徵右移 → 使用者偏左 → +X
-      bgAccumX += flowX * (rangeX * 0.22);
-      bgAccumY += -flowY * (rangeY * 0.22);
-      bgAccumZ += -flowZ * (initialCamZ * 1.15);
+      const limX = rangeX * TRAVEL;
+      const limY = rangeY * TRAVEL;
+      bgAccumX += flowX * (limX * 0.4);
+      bgAccumY += -flowY * (limY * 0.4);
+      bgAccumZ += -flowZ * (initialCamZ * 1.8);
 
-      bgAccumX *= 0.96;
-      bgAccumY *= 0.96;
-      bgAccumZ *= 0.94;
+      bgAccumX *= 0.97;
+      bgAccumY *= 0.97;
+      bgAccumZ *= 0.95;
 
-      bgSig.x = THREE.MathUtils.clamp(bgAccumX, -rangeX, rangeX);
+      bgSig.x = THREE.MathUtils.clamp(bgAccumX, -limX, limX);
       bgSig.y = THREE.MathUtils.clamp(
         lookAt.y + 0.12 + bgAccumY,
-        lookAt.y + 0.12 - rangeY,
-        lookAt.y + 0.12 + rangeY
+        lookAt.y + 0.12 - limY,
+        lookAt.y + 0.12 + limY
       );
       bgSig.z = THREE.MathUtils.clamp(
         initialCamZ + bgAccumZ,
-        initialCamZ - initialCamZ * 0.55,
-        initialCamZ + initialCamZ * 0.65
+        initialCamZ - initialCamZ * 0.75,
+        initialCamZ + initialCamZ * 0.9
       );
 
       fuseCameraPos();
@@ -357,9 +362,9 @@
 
       const maxDim = Math.max(size.x, size.y, size.z) || 1;
       const fitDist = maxDim / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
-      initialCamZ = fitDist * 1.35;
-      rangeX = maxDim * 1.05;
-      rangeY = maxDim * 0.72;
+      initialCamZ = fitDist * 1.12;
+      rangeX = maxDim * 1.85;
+      rangeY = maxDim * 1.25;
 
       lookAt.set(0, size.y * 0.45, 0);
       camera.position.set(0, lookAt.y + maxDim * 0.05, initialCamZ);
@@ -433,12 +438,14 @@
       const nose = landmarks[1];
       faceBoxNorm = landmarkBounds(landmarks, 0.1);
       const baseY = lookAt.y + 0.12;
-      faceSig.x = THREE.MathUtils.clamp((0.5 - nose.x) * rangeX * FACE_GAIN, -rangeX, rangeX);
-      faceSig.y = THREE.MathUtils.clamp(baseY + (0.5 - nose.y) * rangeY * FACE_GAIN, baseY - rangeY, baseY + rangeY);
+      const limX = rangeX * TRAVEL;
+      const limY = rangeY * TRAVEL;
+      faceSig.x = THREE.MathUtils.clamp((0.5 - nose.x) * rangeX * FACE_GAIN, -limX, limX);
+      faceSig.y = THREE.MathUtils.clamp(baseY + (0.5 - nose.y) * rangeY * FACE_GAIN, baseY - limY, baseY + limY);
       faceSig.z = THREE.MathUtils.clamp(
-        initialCamZ + nose.z * 5.8,
-        initialCamZ - initialCamZ * 0.55,
-        initialCamZ + initialCamZ * 0.65
+        initialCamZ + nose.z * 9.5,
+        initialCamZ - initialCamZ * 0.75,
+        initialCamZ + initialCamZ * 0.9
       );
       faceSig.conf = Math.min(1, faceSig.conf * 0.55 + 0.45);
       fuseCameraPos();
@@ -474,6 +481,9 @@
       camera.position.x += (targetX - camera.position.x) * CAM_LERP;
       camera.position.y += (targetY - camera.position.y) * CAM_LERP;
       camera.position.z += (targetZ - camera.position.z) * CAM_LERP;
+      // 模型反向位移，視差更肉眼可見
+      modelRoot.position.x += (-camera.position.x * 0.45 - modelRoot.position.x) * CAM_LERP;
+      modelRoot.position.y += (-(camera.position.y - lookAt.y) * 0.4 - modelRoot.position.y) * CAM_LERP;
       camera.lookAt(lookAt);
       renderer.render(scene, camera);
     }
