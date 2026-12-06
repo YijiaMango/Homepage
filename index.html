@@ -161,9 +161,10 @@
       const yawRad = orbitYaw * YAW_MAX;
       const pitchRad = orbitPitch * PITCH_MAX;
       const radius = initialCamZ * (1 - orbitZoom * ZOOM_RANGE);
+      // 繞原點（模型中心）球面軌道，Y 永遠對準置中
       targetX = Math.sin(yawRad) * Math.cos(pitchRad) * radius;
+      targetY = Math.sin(pitchRad) * radius;
       targetZ = Math.cos(yawRad) * Math.cos(pitchRad) * radius;
-      targetY = lookAt.y + Math.sin(pitchRad) * radius;
     }
 
     function landmarkBounds(landmarks, pad = 0.08) {
@@ -211,28 +212,31 @@
     }
 
     function frameObject(object3d) {
+      // 幾何中心對準世界原點，相機對 (0,0,0) 上下左右置中
+      object3d.updateWorldMatrix(true, true);
       const box = new THREE.Box3().setFromObject(object3d);
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
-      object3d.position.sub(center);
-      // 腳底貼 y=0，幾何中心在 size.y/2
-      object3d.position.y += size.y * 0.5;
+      object3d.position.x += -center.x;
+      object3d.position.y += -center.y;
+      object3d.position.z += -center.z;
+      object3d.updateWorldMatrix(true, true);
 
-      const midY = size.y * 0.5;
       const maxDim = Math.max(size.x, size.y, size.z) || 1;
       const vFov = THREE.MathUtils.degToRad(camera.fov);
       const fitByH = (size.y * 0.5) / Math.tan(vFov * 0.5);
       const fitByW = (size.x * 0.5) / (Math.tan(vFov * 0.5) * Math.max(camera.aspect, 0.0001));
-      initialCamZ = Math.max(fitByH, fitByW, size.z * 1.2) * 1.12;
+      initialCamZ = Math.max(fitByH, fitByW, Math.abs(size.z) * 1.2) * 1.12;
       rangeX = maxDim;
       rangeY = maxDim;
 
-      // 相機對準模型上下正中
-      lookAt.set(0, midY, 0);
-      camera.position.set(0, midY, initialCamZ);
+      lookAt.set(0, 0, 0);
+      camera.position.set(0, 0, initialCamZ);
       targetX = 0;
-      targetY = midY;
+      targetY = 0;
       targetZ = initialCamZ;
+      modelRoot.position.set(0, 0, 0);
+      modelRoot.rotation.set(0, 0, 0);
       faceSig.yaw = faceSig.pitch = faceSig.zoom = 0;
       faceSig.conf = 0;
       orbitYaw = orbitPitch = orbitZoom = 0;
@@ -240,8 +244,8 @@
       restCalibLeft = REST_CALIB_FRAMES;
 
       const shadowSpan = maxDim * 2.4;
-      sun.position.set(maxDim * 1.8, midY + maxDim * 2.4, maxDim * 1.2);
-      sun.target.position.set(0, midY, 0);
+      sun.position.set(maxDim * 1.8, maxDim * 2.8, maxDim * 1.2);
+      sun.target.position.set(0, 0, 0);
       sun.target.updateMatrixWorld();
       sun.shadow.camera.near = 0.1;
       sun.shadow.camera.far = maxDim * 10;
@@ -377,8 +381,7 @@
       const modelPitch = orbitPitch * 0.35;
       modelRoot.rotation.y += (modelYaw - modelRoot.rotation.y) * CAM_LERP;
       modelRoot.rotation.x += (modelPitch - modelRoot.rotation.x) * CAM_LERP;
-      modelRoot.position.x += (-Math.sin(orbitYaw * YAW_MAX) * initialCamZ * 0.18 - modelRoot.position.x) * CAM_LERP;
-      modelRoot.position.y += (Math.sin(orbitPitch * PITCH_MAX) * initialCamZ * 0.1 - modelRoot.position.y) * CAM_LERP;
+      // 不平移 modelRoot，避免把上下置中弄歪
 
       camera.lookAt(lookAt);
       renderer.render(scene, camera);
