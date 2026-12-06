@@ -106,8 +106,8 @@
     <button id="start-btn" disabled>開始</button>
   </div>
   <div id="strength-bar">
-    <input id="strength" type="range" min="0" max="100" value="50" step="1" aria-label="強度">
-    <span id="strength-val">50</span>
+    <input id="strength" type="range" min="0" max="100" value="10" step="1" aria-label="強度">
+    <span id="strength-val">10</span>
   </div>
   <div id="loading" class="show"></div>
   <video id="webcam" playsinline></video>
@@ -156,20 +156,20 @@
     const strengthSlider = document.getElementById('strength');
     const strengthVal = document.getElementById('strength-val');
 
-    // 只用人臉／人物追蹤驅動軌道相機；50 = 基準強度 1.0
+    // 只用人臉／人物追蹤；預設 10（你覺得剛好的感度），公式 strength = value/50
     const YAW_MAX = 0.88;   // ~50°
     const PITCH_MAX = 0.58; // ~33°
     const ZOOM_RANGE = 0.4;
     const CAM_LERP = 0.22;
     const MODEL_YAW = 0.58;
     const FACE_GAIN = 11;
-    const STRENGTH_KEY = 'homepage-track-strength';
+    const STRENGTH_KEY = 'homepage-track-strength-v2';
     const faceSig = { yaw: 0, pitch: 0, zoom: 0, conf: 0 };
     let orbitYaw = 0;
     let orbitPitch = 0;
     let orbitZoom = 0;
     let faceRest = null;
-    let strength = 1;
+    let strength = 0.2;
 
     function readStrength() {
       const raw = Number(strengthSlider.value);
