@@ -123,13 +123,13 @@
     const loadingEl = document.getElementById('loading');
     const startBtn = document.getElementById('start-btn');
 
-    // 中等軌道感度（保留相對靜止姿，但不誇張）
-    const YAW_MAX = 0.55;   // ~31°
-    const PITCH_MAX = 0.38; // ~22°
-    const ZOOM_RANGE = 0.28;
-    const CAM_LERP = 0.14;
-    const MODEL_YAW = 0.35;
-    const FACE_GAIN = 7;
+    // 中偏強：比過弱版明顯，比爆衝版克制
+    const YAW_MAX = 0.88;   // ~50°
+    const PITCH_MAX = 0.58; // ~33°
+    const ZOOM_RANGE = 0.4;
+    const CAM_LERP = 0.22;
+    const MODEL_YAW = 0.58;
+    const FACE_GAIN = 11;
     const faceSig = { yaw: 0, pitch: 0, zoom: 0, conf: 0 };
     const bgSig = { yaw: 0, pitch: 0, zoom: 0 };
     const gyroSig = { yaw: 0, pitch: 0, zoom: 0, conf: 0 };
@@ -158,21 +158,21 @@
       let zoom;
 
       if (faceSig.conf > 0.15) {
-        yaw = faceSig.yaw + bgSig.yaw * 0.35 + gyroSig.yaw * 0.4 * gyroSig.conf;
-        pitch = faceSig.pitch + bgSig.pitch * 0.35 + gyroSig.pitch * 0.4 * gyroSig.conf;
-        zoom = faceSig.zoom + bgSig.zoom * 0.25 + gyroSig.zoom * 0.3 * gyroSig.conf;
+        yaw = faceSig.yaw + bgSig.yaw * 0.5 + gyroSig.yaw * 0.55 * gyroSig.conf;
+        pitch = faceSig.pitch + bgSig.pitch * 0.5 + gyroSig.pitch * 0.55 * gyroSig.conf;
+        zoom = faceSig.zoom + bgSig.zoom * 0.35 + gyroSig.zoom * 0.4 * gyroSig.conf;
       } else if (gyroSig.conf > 0.5) {
-        yaw = gyroSig.yaw + bgSig.yaw * 0.4;
-        pitch = gyroSig.pitch + bgSig.pitch * 0.4;
-        zoom = gyroSig.zoom + bgSig.zoom * 0.3;
+        yaw = gyroSig.yaw + bgSig.yaw * 0.5;
+        pitch = gyroSig.pitch + bgSig.pitch * 0.5;
+        zoom = gyroSig.zoom + bgSig.zoom * 0.35;
       } else {
         yaw = bgSig.yaw;
         pitch = bgSig.pitch;
         zoom = bgSig.zoom;
       }
 
-      orbitYaw = THREE.MathUtils.clamp(yaw, -1, 1);
-      orbitPitch = THREE.MathUtils.clamp(pitch, -1, 1);
+      orbitYaw = THREE.MathUtils.clamp(yaw, -1.2, 1.2);
+      orbitPitch = THREE.MathUtils.clamp(pitch, -1.15, 1.15);
       orbitZoom = THREE.MathUtils.clamp(zoom, -1, 1);
 
       const yawRad = orbitYaw * YAW_MAX;
@@ -189,13 +189,13 @@
 
       const dGamma = e.gamma - gyroBase.gamma;
       const dBeta = e.beta - gyroBase.beta;
-      const gy = THREE.MathUtils.clamp(-dGamma / 22, -1, 1);
-      const gp = THREE.MathUtils.clamp(-dBeta / 26, -1, 1);
-      const gz = THREE.MathUtils.clamp(-dBeta / 45, -1, 1);
+      const gy = THREE.MathUtils.clamp(-dGamma / 12, -1.2, 1.2);
+      const gp = THREE.MathUtils.clamp(-dBeta / 14, -1.15, 1.15);
+      const gz = THREE.MathUtils.clamp(-dBeta / 30, -1, 1);
 
-      gyroSig.yaw += (gy - gyroSig.yaw) * 0.28;
-      gyroSig.pitch += (gp - gyroSig.pitch) * 0.28;
-      gyroSig.zoom += (gz - gyroSig.zoom) * 0.28;
+      gyroSig.yaw += (gy - gyroSig.yaw) * 0.38;
+      gyroSig.pitch += (gp - gyroSig.pitch) * 0.38;
+      gyroSig.zoom += (gz - gyroSig.zoom) * 0.38;
       gyroSig.conf = 1;
       fuseCameraPos();
     }
@@ -316,9 +316,9 @@
       const flowY = sumDy / count;
       const flowZ = sumRadial / count;
 
-      bgAccumYaw += flowX * 0.07;
-      bgAccumPitch += -flowY * 0.07;
-      bgAccumZoom += -flowZ * 1.4;
+      bgAccumYaw += flowX * 0.12;
+      bgAccumPitch += -flowY * 0.12;
+      bgAccumZoom += -flowZ * 2.2;
 
       bgAccumYaw *= 0.96;
       bgAccumPitch *= 0.96;
@@ -454,11 +454,11 @@
 
       const yawFromRest = (faceRest.x - nose.x) * FACE_GAIN;
       const pitchFromRest = (faceRest.y - nose.y) * FACE_GAIN;
-      const yawFromBox = (faceRest.cx - faceCx) * (FACE_GAIN * 0.45);
-      const pitchFromBox = (faceRest.cy - faceCy) * (FACE_GAIN * 0.45);
-      faceSig.yaw = THREE.MathUtils.clamp(yawFromRest + yawFromBox, -1, 1);
-      faceSig.pitch = THREE.MathUtils.clamp(pitchFromRest + pitchFromBox, -1, 1);
-      faceSig.zoom = THREE.MathUtils.clamp((faceRest.z - (nose.z || 0)) * 5, -1, 1);
+      const yawFromBox = (faceRest.cx - faceCx) * (FACE_GAIN * 0.6);
+      const pitchFromBox = (faceRest.cy - faceCy) * (FACE_GAIN * 0.6);
+      faceSig.yaw = THREE.MathUtils.clamp(yawFromRest + yawFromBox, -1.2, 1.2);
+      faceSig.pitch = THREE.MathUtils.clamp(pitchFromRest + pitchFromBox, -1.15, 1.15);
+      faceSig.zoom = THREE.MathUtils.clamp((faceRest.z - (nose.z || 0)) * 7.5, -1, 1);
       faceSig.conf = Math.min(1, faceSig.conf * 0.45 + 0.55);
       fuseCameraPos();
     });
@@ -494,11 +494,11 @@
       camera.position.z += (targetZ - camera.position.z) * CAM_LERP;
 
       const modelYaw = -orbitYaw * MODEL_YAW + Math.sin(t * 0.12) * 0.03;
-      const modelPitch = orbitPitch * 0.22;
+      const modelPitch = orbitPitch * 0.35;
       modelRoot.rotation.y += (modelYaw - modelRoot.rotation.y) * CAM_LERP;
       modelRoot.rotation.x += (modelPitch - modelRoot.rotation.x) * CAM_LERP;
-      modelRoot.position.x += (-Math.sin(orbitYaw * YAW_MAX) * initialCamZ * 0.1 - modelRoot.position.x) * CAM_LERP;
-      modelRoot.position.y += (Math.sin(orbitPitch * PITCH_MAX) * initialCamZ * 0.06 - modelRoot.position.y) * CAM_LERP;
+      modelRoot.position.x += (-Math.sin(orbitYaw * YAW_MAX) * initialCamZ * 0.18 - modelRoot.position.x) * CAM_LERP;
+      modelRoot.position.y += (Math.sin(orbitPitch * PITCH_MAX) * initialCamZ * 0.1 - modelRoot.position.y) * CAM_LERP;
 
       camera.lookAt(lookAt);
       renderer.render(scene, camera);
