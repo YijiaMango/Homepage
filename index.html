@@ -143,6 +143,11 @@
     const FACE_GAIN = 11;
     const STRENGTH = 0.2;
     const REST_CALIB_FRAMES = 20;
+    // 追蹤濾波：EMA 截止 + 死區，減少抖動
+    const FILTER_HZ = 4.2;
+    const FILTER_DEADZONE = 0.025;
+    const faceRaw = { yaw: 0, pitch: 0, zoom: 0 };
+    const faceFilt = { yaw: 0, pitch: 0, zoom: 0 };
     const faceSig = { yaw: 0, pitch: 0, zoom: 0, conf: 0 };
     let orbitYaw = 0;
     let orbitPitch = 0;
@@ -150,10 +155,33 @@
     let faceRest = null;
     let restCalibLeft = REST_CALIB_FRAMES;
 
+    function filterAxis(prev, next, alpha, dead) {
+      const delta = next - prev;
+      if (Math.abs(delta) < dead) return prev;
+      return prev + delta * alpha;
+    }
+
+    function updateTrackingFilter(dt) {
+      const alpha = 1 - Math.exp(-FILTER_HZ * Math.max(dt, 0.001));
+      const confGate = faceSig.conf > 0.15 ? 1 : 0;
+      const targetYaw = faceRaw.yaw * confGate;
+      const targetPitch = faceRaw.pitch * confGate;
+      const targetZoom = faceRaw.zoom * confGate;
+
+      faceFilt.yaw = filterAxis(faceFilt.yaw, targetYaw, alpha, FILTER_DEADZONE);
+      faceFilt.pitch = filterAxis(faceFilt.pitch, targetPitch, alpha, FILTER_DEADZONE);
+      faceFilt.zoom = filterAxis(faceFilt.zoom, targetZoom, alpha, FILTER_DEADZONE * 0.8);
+
+      faceSig.yaw = faceFilt.yaw;
+      faceSig.pitch = faceFilt.pitch;
+      faceSig.zoom = faceFilt.zoom;
+      applyFaceCamera();
+    }
+
     function applyFaceCamera() {
-      const yaw = faceSig.conf > 0.15 ? faceSig.yaw * STRENGTH : 0;
-      const pitch = faceSig.conf > 0.15 ? faceSig.pitch * STRENGTH : 0;
-      const zoom = faceSig.conf > 0.15 ? faceSig.zoom * STRENGTH : 0;
+      const yaw = faceSig.yaw * STRENGTH;
+      const pitch = faceSig.pitch * STRENGTH;
+      const zoom = faceSig.zoom * STRENGTH;
 
       orbitYaw = THREE.MathUtils.clamp(yaw, -1.6, 1.6);
       orbitPitch = THREE.MathUtils.clamp(pitch, -1.45, 1.45);
@@ -243,6 +271,8 @@
       targetZ = initialCamZ;
       modelRoot.position.set(0, 0, 0);
       modelRoot.rotation.set(0, 0, 0);
+      faceRaw.yaw = faceRaw.pitch = faceRaw.zoom = 0;
+      faceFilt.yaw = faceFilt.pitch = faceFilt.zoom = 0;
       faceSig.yaw = faceSig.pitch = faceSig.zoom = 0;
       faceSig.conf = 0;
       orbitYaw = orbitPitch = orbitZoom = 0;
@@ -314,7 +344,10 @@
     faceMesh.onResults((results) => {
       if (!results.multiFaceLandmarks?.length) {
         faceSig.conf *= 0.85;
-        applyFaceCamera();
+        // 丟臉時 raw 緩回中心，交給 filter 慢慢收
+        faceRaw.yaw *= 0.9;
+        faceRaw.pitch *= 0.9;
+        faceRaw.zoom *= 0.9;
         return;
       }
       const landmarks = results.multiFaceLandmarks[0];
@@ -336,11 +369,10 @@
           faceRest.cy += (faceCy - faceRest.cy) * t;
         }
         restCalibLeft -= 1;
-        faceSig.yaw = 0;
-        faceSig.pitch = 0;
-        faceSig.zoom = 0;
+        faceRaw.yaw = 0;
+        faceRaw.pitch = 0;
+        faceRaw.zoom = 0;
         faceSig.conf = Math.min(1, faceSig.conf * 0.45 + 0.55);
-        applyFaceCamera();
         return;
       }
 
@@ -351,17 +383,18 @@
       const yawFromBox = (faceRest.cx - faceCx) * (FACE_GAIN * 0.6);
       const pitchFromBox = (faceRest.cy - faceCy) * (FACE_GAIN * 0.6);
 
-      faceSig.yaw = THREE.MathUtils.clamp(yawAbs * 0.55 + yawFromRest * 0.45 + yawFromBox * 0.35, -1.2, 1.2);
-      faceSig.pitch = THREE.MathUtils.clamp(pitchAbs * 0.55 + pitchFromRest * 0.45 + pitchFromBox * 0.35, -1.15, 1.15);
-      faceSig.zoom = THREE.MathUtils.clamp((faceRest.z - noseZ) * 7.5 + (0.0 - noseZ) * 2.5, -1, 1);
+      faceRaw.yaw = THREE.MathUtils.clamp(yawAbs * 0.55 + yawFromRest * 0.45 + yawFromBox * 0.35, -1.2, 1.2);
+      faceRaw.pitch = THREE.MathUtils.clamp(pitchAbs * 0.55 + pitchFromRest * 0.45 + pitchFromBox * 0.35, -1.15, 1.15);
+      faceRaw.zoom = THREE.MathUtils.clamp((faceRest.z - noseZ) * 7.5 + (0.0 - noseZ) * 2.5, -1, 1);
       faceSig.conf = Math.min(1, faceSig.conf * 0.45 + 0.55);
-      applyFaceCamera();
     });
 
     startBtn.addEventListener('click', async () => {
       startBtn.disabled = true;
       faceRest = null;
       restCalibLeft = REST_CALIB_FRAMES;
+      faceRaw.yaw = faceRaw.pitch = faceRaw.zoom = 0;
+      faceFilt.yaw = faceFilt.pitch = faceFilt.zoom = 0;
       try {
         // 必須在點擊手勢內開相機；FaceMesh 也在此時 initialize 較穩
         if (faceMesh.initialize) {
@@ -386,7 +419,10 @@
 
     function animate() {
       requestAnimationFrame(animate);
-      const t = clock.getElapsedTime();
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      updateTrackingFilter(dt);
 
       camera.position.x += (targetX - camera.position.x) * CAM_LERP;
       camera.position.y += (targetY - camera.position.y) * CAM_LERP;
