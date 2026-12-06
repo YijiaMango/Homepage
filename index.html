@@ -131,11 +131,13 @@
     const MODEL_YAW = 0.58;
     const FACE_GAIN = 11;
     const STRENGTH = 0.2;
+    const REST_CALIB_FRAMES = 20;
     const faceSig = { yaw: 0, pitch: 0, zoom: 0, conf: 0 };
     let orbitYaw = 0;
     let orbitPitch = 0;
     let orbitZoom = 0;
     let faceRest = null;
+    let restCalibLeft = REST_CALIB_FRAMES;
 
     function applyFaceCamera() {
       const yaw = faceSig.conf > 0.15 ? faceSig.yaw * STRENGTH : 0;
@@ -222,6 +224,7 @@
       faceSig.conf = 0;
       orbitYaw = orbitPitch = orbitZoom = 0;
       faceRest = null;
+      restCalibLeft = REST_CALIB_FRAMES;
     }
 
     async function boot() {
@@ -276,24 +279,40 @@
       const box = landmarkBounds(landmarks, 0.1);
       const faceCx = (box.minX + box.maxX) * 0.5;
       const faceCy = (box.minY + box.maxY) * 0.5;
+      const noseZ = nose.z || 0;
 
-      if (!faceRest) {
-        faceRest = { x: nose.x, y: nose.y, z: nose.z || 0, cx: faceCx, cy: faceCy };
-      } else {
-        faceRest.x += (nose.x - faceRest.x) * 0.008;
-        faceRest.y += (nose.y - faceRest.y) * 0.008;
-        faceRest.z += ((nose.z || 0) - faceRest.z) * 0.008;
-        faceRest.cx += (faceCx - faceRest.cx) * 0.008;
-        faceRest.cy += (faceCy - faceRest.cy) * 0.008;
+      // 前幾幀校準靜止姿後鎖死，避免基準跟著臉飄導致永遠不動
+      if (restCalibLeft > 0) {
+        if (!faceRest) {
+          faceRest = { x: nose.x, y: nose.y, z: noseZ, cx: faceCx, cy: faceCy };
+        } else {
+          const t = 1 / (REST_CALIB_FRAMES - restCalibLeft + 1);
+          faceRest.x += (nose.x - faceRest.x) * t;
+          faceRest.y += (nose.y - faceRest.y) * t;
+          faceRest.z += (noseZ - faceRest.z) * t;
+          faceRest.cx += (faceCx - faceRest.cx) * t;
+          faceRest.cy += (faceCy - faceRest.cy) * t;
+        }
+        restCalibLeft -= 1;
+        faceSig.yaw = 0;
+        faceSig.pitch = 0;
+        faceSig.zoom = 0;
+        faceSig.conf = Math.min(1, faceSig.conf * 0.45 + 0.55);
+        applyFaceCamera();
+        return;
       }
 
+      // 絕對位置（畫面中心）+ 相對鎖定基準，兩路合成
+      const yawAbs = (0.5 - nose.x) * FACE_GAIN;
+      const pitchAbs = (0.5 - nose.y) * FACE_GAIN;
       const yawFromRest = (faceRest.x - nose.x) * FACE_GAIN;
       const pitchFromRest = (faceRest.y - nose.y) * FACE_GAIN;
       const yawFromBox = (faceRest.cx - faceCx) * (FACE_GAIN * 0.6);
       const pitchFromBox = (faceRest.cy - faceCy) * (FACE_GAIN * 0.6);
-      faceSig.yaw = THREE.MathUtils.clamp(yawFromRest + yawFromBox, -1.2, 1.2);
-      faceSig.pitch = THREE.MathUtils.clamp(pitchFromRest + pitchFromBox, -1.15, 1.15);
-      faceSig.zoom = THREE.MathUtils.clamp((faceRest.z - (nose.z || 0)) * 7.5, -1, 1);
+
+      faceSig.yaw = THREE.MathUtils.clamp(yawAbs * 0.55 + yawFromRest * 0.45 + yawFromBox * 0.35, -1.2, 1.2);
+      faceSig.pitch = THREE.MathUtils.clamp(pitchAbs * 0.55 + pitchFromRest * 0.45 + pitchFromBox * 0.35, -1.15, 1.15);
+      faceSig.zoom = THREE.MathUtils.clamp((faceRest.z - noseZ) * 7.5 + (0.0 - noseZ) * 2.5, -1, 1);
       faceSig.conf = Math.min(1, faceSig.conf * 0.45 + 0.55);
       applyFaceCamera();
     });
@@ -301,9 +320,13 @@
     startBtn.addEventListener('click', async () => {
       startBtn.disabled = true;
       try {
+        faceRest = null;
+        restCalibLeft = REST_CALIB_FRAMES;
         const cameraUtil = new Camera(videoElement, {
           onFrame: async () => {
-            await faceMesh.send({ image: videoElement });
+            if (videoElement.readyState >= 2) {
+              await faceMesh.send({ image: videoElement });
+            }
           },
           width: 640,
           height: 480
